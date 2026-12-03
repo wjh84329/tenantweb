@@ -71,7 +71,11 @@
           <tenant-icon name="employee" /><span>员工管理</span><tenant-icon class="tenant-nav__arrow" name="chevron" />
         </button>
       </nav>
-      <tenant-global-nav :active-section="activeSectionKey" @navigate="refresh">
+      <tenant-global-nav
+        :active-section="activeSectionKey"
+        @navigate="refresh"
+        @action="handleGlobalNavAction"
+      >
         <div class="tenant-sidebar__utilities">
           <button class="is-danger" @click="loginOut"><tenant-icon name="logout" /><span>退出登录</span></button>
         </div>
@@ -779,6 +783,11 @@ export default {
       } catch (err) {
         this.$messageError(err.message);
         return false;
+      }
+    },
+    handleGlobalNavAction(action) {
+      if (action === 'gateway-download') {
+        this.startGatewayDownload();
       }
     },
     // 弹框初始化

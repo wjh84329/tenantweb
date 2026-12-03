@@ -14,9 +14,9 @@
         <div v-if="openSection === item.key && itemsFor(item.key).length" class="tenant-global-nav__children">
           <button
             v-for="subItem in itemsFor(item.key)"
-            :key="subItem.path"
+            :key="subItem.path || subItem.action"
             :class="{ active: isSubActive(subItem) }"
-            @click="$emit('navigate', subItem.path)"
+            @click="handleSubItemClick(subItem)"
           >
             <tenant-icon :name="subItem.icon" />
             <span>{{ subItem.label }}</span>
@@ -65,6 +65,7 @@ export default {
           { label: '定时任务', path: '/main/orderInterval', icon: 'clock', menuId: 16 },
           { label: '转区点记录', path: '/main/transfer', icon: 'transfer', menuId: 21 },
           { label: '通讯秘钥', path: '/main/conectKey', icon: 'key', menuId: 17 },
+          { label: '下载网关', action: 'gateway-download', icon: 'download', menuId: 19 },
           { label: '获取代码', path: '/main/gaincode', icon: 'code', menuId: 18 },
         ].filter(item => this.canShowSideMenu(item.menuId)),
         analysis: [
@@ -144,6 +145,13 @@ export default {
       }
       this.$emit('navigate', item.path);
     },
+    handleSubItemClick(item) {
+      if (item.action) {
+        this.$emit('action', item.action);
+        return;
+      }
+      this.$emit('navigate', item.path);
+    },
     hasMenu(menuId) {
       const menuIds = (this.$store.state.roleInfo || '').split(',').map(id => Number(id));
       return menuIds.includes(menuId);
@@ -164,6 +172,7 @@ export default {
       return this.defaultSectionItems[section] || [];
     },
     isSubActive(item) {
+      if (item.action) return false;
       const path = this.$route.path;
       if (item.tab) {
         return path === '/main/DA' && String(this.$route.query.tab || '1') === item.tab;
