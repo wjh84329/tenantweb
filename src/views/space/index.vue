@@ -45,7 +45,7 @@
             </section>
           </el-tab-pane>
           <el-tab-pane label="整站发布" name="deploy">
-            <section class="settings-band"><h3>ZIP 整站发布</h3><p>上传后会整体替换当前网站文件。单个文件请使用文件管理中的上传。</p><el-upload drag action="" accept=".zip" :auto-upload="false" :limit="1" :file-list="zipList" :on-change="selectZip" :on-remove="removeZip"><i class="el-icon-upload" /><div class="el-upload__text">拖入 ZIP 文件，或<em>点击选择</em></div></el-upload><el-button type="primary" icon="el-icon-upload2" :loading="deploying" :disabled="!zipFile" @click="deployZip">上传并发布</el-button></section>
+            <section class="settings-band"><h3>ZIP 整站发布</h3><p>上传后会整体替换当前网站文件。单个文件请使用文件管理中的上传。</p><el-upload drag action="" accept=".zip" :auto-upload="false" :limit="1" :file-list="zipList" :on-change="selectZip" :on-remove="removeZip"><i class="el-icon-upload" /><div class="el-upload__text">拖入 ZIP 文件，或<em>点击选择</em></div></el-upload><el-progress v-if="deploying" :percentage="deployProgress" :status="deployProgress === 100 ? 'success' : undefined" /><el-button type="primary" icon="el-icon-upload2" :loading="deploying" :disabled="!zipFile" @click="deployZip">{{ deploying ? '上传中 ' + deployProgress + '%' : '上传并发布' }}</el-button></section>
           </el-tab-pane>
           <!-- 暂时隐藏独立空间卡页签，后续需要恢复时移除 v-if 即可。 -->
           <el-tab-pane v-if="false" label="空间卡" name="card">
@@ -76,7 +76,7 @@
 </template>
 <script>
 export default {
-  data() { return { status: { categories: [], spaces: [] }, selectedId: null, tab: 'files', loading: false, loadError: '', filesLoading: false, files: [], selectedFiles: [], currentPath: '', createVisible: false, creating: false, createForm: { cardCode: '', name: '', hostPrefix: '' }, domainInput: '', zipFile: null, zipList: [], deploying: false, uploading: false, downloading: false, downloadProgress: null, dragDepth: 0, isDragging: false, editorVisible: false, editorPath: '', editorContent: '', saving: false, cardCode: '', contextMenu: { visible: false, x: 0, y: 0, item: null }, fileClipboard: null }; },
+  data() { return { status: { categories: [], spaces: [] }, selectedId: null, tab: 'files', loading: false, loadError: '', filesLoading: false, files: [], selectedFiles: [], currentPath: '', createVisible: false, creating: false, createForm: { cardCode: '', name: '', hostPrefix: '' }, domainInput: '', zipFile: null, zipList: [], deploying: false, deployProgress: 0, uploading: false, downloading: false, downloadProgress: null, dragDepth: 0, isDragging: false, editorVisible: false, editorPath: '', editorContent: '', saving: false, cardCode: '', contextMenu: { visible: false, x: 0, y: 0, item: null }, fileClipboard: null }; },
   computed: {
     spaces() { return this.status.spaces || []; },
     current() { return this.spaces.find(x => x.id === this.selectedId) || null; },
@@ -129,7 +129,26 @@ export default {
     tabChanged() { if (this.tab === 'files') this.listFiles(); }, async addDomain() { if (!this.domainInput) return; const value = this.domainInput.trim().replace(/\.$/, '').toLowerCase(); if ((this.current.domains || []).some(item => item.domain.toLowerCase() === value)) return this.$message.warning('该域名已存在，请勿重复绑定'); try { await this.$api.space.addDomain(this.current.id, value); this.domainInput = ''; this.$message.success('域名已添加'); await this.load(); } catch (e) { this.$message.error(this.errorText(e, '域名添加失败')); } },
     async verifyDomain(row) { try { await this.$api.space.verifyDomain(row.id); this.$message.success('域名验证成功'); } finally { await this.load(); } }, async removeDomain(row) { await this.$confirm('确定解除该域名绑定吗？', '解除绑定'); await this.$api.space.removeDomain(row.id); await this.load(); },
     selectZip(file) { this.zipFile = file.raw; this.zipList = [file]; }, removeZip() { this.zipFile = null; this.zipList = []; },
-    async deployZip() { this.deploying = true; try { const form = new FormData(); form.append('file', this.zipFile); await this.gatewayRequest({ method: 'post', url: '/api/upload', data: form }); this.$message.success('网站发布成功'); this.removeZip(); await this.load(); } catch (e) { this.$message.error(this.errorText(e, '网站发布失败')); } finally { this.deploying = false; } },
+    async deployZip() {
+      if (!this.zipFile || this.deploying) return;
+      this.deploying = true; this.deployProgress = 0;
+      const random = new Uint32Array(4); window.crypto.getRandomValues(random);
+      const uploadId = Array.from(random).map(value => value.toString(16).padStart(8, '0')).join('');
+      const chunkSize = 2 * 1024 * 1024;
+      const total = Math.ceil(this.zipFile.size / chunkSize);
+      try {
+        for (let index = 0; index < total; index += 1) {
+          const chunk = this.zipFile.slice(index * chunkSize, Math.min(this.zipFile.size, (index + 1) * chunkSize));
+          await this.gatewayRequest({ method: 'post', url: '/api/upload/chunk', params: { uploadId, index, total, size: this.zipFile.size }, data: chunk, headers: { 'Content-Type': 'application/octet-stream' } });
+          this.deployProgress = Math.min(99, Math.round((index + 1) * 100 / total));
+        }
+        await this.gatewayRequest({ method: 'post', url: '/api/upload/complete', params: { uploadId } });
+        this.deployProgress = 100; this.$message.success('网站发布成功'); this.removeZip(); await this.load();
+      } catch (e) {
+        try { await this.gatewayRequest({ method: 'post', url: '/api/upload/abort', params: { uploadId } }); } catch (_) {}
+        this.$message.error(this.errorText(e, '网站发布失败'));
+      } finally { this.deploying = false; }
+    },
     async redeemCard() { if (!this.cardCode) return; await this.$api.space.redeem({ code: this.cardCode, spaceId: this.current.id }); this.cardCode = ''; this.$message.success('空间卡兑换成功'); await this.load(); },
     async copy(value) {
       if (!value) return;
